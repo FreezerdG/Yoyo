@@ -20,7 +20,7 @@ supported agentic coding tools.
 - **[Mistral Vibe](vibe/README.md)** — `.toml` agents + prompt files generated in `vibe/`
 - **Osaurus** -- `SKILL.md` skills generated in `osaurus/`
 - **[Hermes](hermes/README.md)** -- lazy-router plugin generated in `hermes/`
-- **[Plugin marketplace](plugin-marketplace/README.md)** -- Claude-format `.claude-plugin` registry for Claude Code, VS Code, and GitHub Copilot CLI (not a `convert.sh` target)
+- **[Plugin marketplace](plugin-marketplace/README.md)** -- Claude-format `.claude-plugin` registry of per-division skills plugins for Claude Code, Claude Desktop, VS Code, and GitHub Copilot CLI (not a `convert.sh` target)
 
 ## Quick Install
 
@@ -266,16 +266,18 @@ See [codex/README.md](codex/README.md) for details.
 
 ---
 
-## Plugin Marketplace (Claude Code / VS Code)
+## Plugin Marketplace (Claude Code / VS Code / Claude Desktop)
 
 The repo also distributes its divisions as a Claude-format **plugin
 marketplace** (`.claude-plugin/marketplace.json` at the repo root). Each
-division is one installable agent plugin — Claude Code, VS Code (Agent
-Plugins), and GitHub Copilot CLI read it directly, so no `convert.sh` or
-`install.sh` step is involved.
+division is one installable **skills plugin** (default `commands/` layout under
+`plugins/<division>/`) — Claude Code, Claude Desktop, VS Code (Agent Plugins),
+and GitHub Copilot CLI read it directly, so no `convert.sh` or `install.sh`
+step is involved. Skills work across web chat, the Desktop Chat tab, and
+Cowork.
 
 ```text
-# Claude Code
+# Claude Code / Claude Desktop
 /plugin marketplace add msitarzewski/agency-agents
 /plugin install agency-engineering@agency-agents
 ```

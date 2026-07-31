@@ -4,25 +4,33 @@
 # marketplace stays in sync with the real agent roster.
 #
 # The plugin marketplace is a distribution mechanism: Claude Code, VS Code
-# (Agent Plugins), and GitHub Copilot CLI clone this repo and read the
-# committed manifests directly — no build step runs on install. So the
-# committed .claude-plugin/marketplace.json and each <division>/.claude-plugin/
-# plugin.json MUST match what scripts/build-marketplace.py would generate.
-# This script fails the build if any of the following disagree:
-#   1. A committed manifest differs from a fresh generation (a new/renamed
-#      agent or division drifts the manifests).
-#   2. .claude-plugin/marketplace.json is invalid, uses a reserved or
-#      non-kebab name, is missing owner.name, or its plugin list does not
-#      match divisions.json exactly (both directions, same order).
-#   3. Any plugin source is not ./-prefixed, contains "..", does not exist, or
+# (Agent Plugins), Claude Desktop, and GitHub Copilot CLI clone this repo and
+# read the committed plugins/ tree directly — no build step runs on install. So
+# the committed output MUST match what scripts/build-marketplace.py generates,
+# and the skill copies in plugins/<division>/commands/ MUST be byte-identical
+# to the source agent files. This script fails the build if any of the
+# following disagree:
+#   1. A committed generated file (marketplace.json or anything under plugins/)
+#      differs from a fresh generation — a new/renamed agent or division drifts
+#      the output.
+#   2. Any committed plugins/<division>/commands/*.md is not byte-identical to
+#      its source <division>/*.md (content sync both directions).
+#   3. A legacy <division>/.claude-plugin/plugin.json exists anywhere (the old
+#      explicit-`agents`-field design, which current Claude Code ignores at
+#      runtime — it must never come back).
+#   4. marketplace.json is invalid, uses a reserved or non-kebab name, is
+#      missing owner.name, or its plugin list does not match divisions.json
+#      exactly (both directions, same order).
+#   5. Any plugin source is not ./-prefixed, contains "..", does not exist, or
 #      is missing its own .claude-plugin/plugin.json.
-#   4. Any plugin.json has the wrong name, or an agents entry that is not
-#      ./-prefixed, contains "..", or does not exist.
+#   6. Any plugins/<division>/.claude-plugin/plugin.json carries a component
+#      path field (agents/commands/skills/...): the default-directory layout is
+#      the contract, because the runtime ignores explicit component fields.
 #
 # No deps beyond bash 3.2 + coreutils + python3 (already required by
 # check-runbooks.sh and check-hermes-plugin.py) so it runs the same on macOS
-# and CI. Mirrors scripts/check-divisions.sh. The real authority — `claude
-# plugin validate . --strict` — runs separately in CI.
+# and CI. Mirrors scripts/check-divisions.sh. `claude plugin validate .` and a
+# registration smoke test run separately in CI.
 #
 # Usage: ./scripts/check-plugin-marketplace.sh
 
@@ -58,6 +66,14 @@ RESERVED_NAMES = {
     "first-party-plugins", "healthcare",
 }
 
+# Component path fields that must NOT appear in plugin.json: the runtime ignores
+# explicit component paths in current Claude Code; only the default directories
+# (commands/, skills/, agents/) register components.
+FORBIDDEN_COMPONENT_FIELDS = (
+    "agents", "commands", "skills", "workflows", "hooks", "mcpServers",
+    "lspServers", "outputStyles", "experimental",
+)
+
 KUBE_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -84,28 +100,59 @@ def rel(p: pathlib.Path) -> str:
     return p.relative_to(REPO_ROOT).as_posix()
 
 
-# --- 1. Drift: committed manifests must match a fresh generation ------------
+# --- 1/2/3. Drift: committed output must match a fresh generation -----------
 with tempfile.TemporaryDirectory() as tmp:
     out = pathlib.Path(tmp)
     builder.build(REPO_ROOT, out)
-    pairs = [(out / ".claude-plugin" / "marketplace.json",
-              REPO_ROOT / ".claude-plugin" / "marketplace.json")]
-    pairs += [(out / d / ".claude-plugin" / "plugin.json",
-               REPO_ROOT / d / ".claude-plugin" / "plugin.json") for d in divisions]
-    for generated, committed in pairs:
-        if not committed.exists():
-            fail(f"committed {rel(committed)} is missing — run python3 scripts/build-marketplace.py")
-            continue
-        if generated.read_text(encoding="utf-8") != committed.read_text(encoding="utf-8"):
-            fail(f"committed {rel(committed)} drifted from the roster — run python3 scripts/build-marketplace.py")
 
-# --- 2. Marketplace manifest structure --------------------------------------
+    # Marketplace manifest.
+    generated = out / ".claude-plugin" / "marketplace.json"
+    committed = REPO_ROOT / ".claude-plugin" / "marketplace.json"
+    if not committed.exists():
+        fail(f"committed {rel(committed)} is missing — run python3 scripts/build-marketplace.py")
+    elif generated.read_text(encoding="utf-8") != committed.read_text(encoding="utf-8"):
+        fail(f"committed {rel(committed)} drifted — run python3 scripts/build-marketplace.py")
+
+    # plugins/<division>/** — byte-for-byte (skill copies must equal source).
+    for division in divisions:
+        gen_dir = out / "plugins" / division
+        com_dir = REPO_ROOT / "plugins" / division
+        for gen_file in gen_dir.rglob("*"):
+            if gen_file.is_dir():
+                continue
+            com_file = com_dir / gen_file.relative_to(gen_dir)
+            if not com_file.exists():
+                fail(f"committed {rel(com_file)} is missing — run python3 scripts/build-marketplace.py")
+                continue
+            if gen_file.read_bytes() != com_file.read_bytes():
+                fail(f"committed {rel(com_file)} drifted from the roster "
+                     f"(or its source agent file changed) — run python3 scripts/build-marketplace.py")
+        # No extra committed files under plugins/<division>.
+        if com_dir.is_dir():
+            for com_file in com_dir.rglob("*"):
+                if com_file.is_file() and not (gen_dir / com_file.relative_to(com_dir)).exists():
+                    fail(f"committed {rel(com_file)} has no generated counterpart — run python3 scripts/build-marketplace.py")
+
+# --- Source sync: commands/ basenames == division frontmatter basenames -------
+for division in divisions:
+    source_names = {p.name for p in builder.division_agent_files(REPO_ROOT, division)}
+    copy_dir = REPO_ROOT / "plugins" / division / "commands"
+    copy_names = {p.name for p in copy_dir.glob("*.md")} if copy_dir.is_dir() else set()
+    if source_names != copy_names:
+        missing = sorted(source_names - copy_names)
+        extra = sorted(copy_names - source_names)
+        fail(f"plugin '{division}' commands/ out of sync with the division folder "
+             f"(missing: {missing}, extra: {extra}) — run python3 scripts/build-marketplace.py")
+
+# --- Legacy layout must be gone ----------------------------------------------
+for division in divisions:
+    legacy = REPO_ROOT / division / ".claude-plugin" / "plugin.json"
+    if legacy.exists():
+        fail(f"legacy {rel(legacy)} still exists — the explicit-`agents`-field layout "
+             f"does not register components; delete it and use plugins/")
+
+# --- Marketplace manifest structure ------------------------------------------
 MP = REPO_ROOT / ".claude-plugin" / "marketplace.json"
-if not MP.exists():
-    fail("missing .claude-plugin/marketplace.json")
-    print(f"\nFAILED: run python3 scripts/build-marketplace.py to generate the manifests.")
-    sys.exit(1)
-
 try:
     mp = json.loads(MP.read_text(encoding="utf-8"))
 except json.JSONDecodeError as exc:
@@ -140,9 +187,9 @@ if mp is not None:
             elif not (src_dir / ".claude-plugin" / "plugin.json").is_file():
                 fail(f"plugin '{p.get('name')}' source '{src}' has no .claude-plugin/plugin.json")
 
-# --- 3. Per-division plugin.json structure ----------------------------------
+# --- Per-division plugin.json structure: metadata only -----------------------
 for d in divisions:
-    pj_path = REPO_ROOT / d / ".claude-plugin" / "plugin.json"
+    pj_path = REPO_ROOT / "plugins" / d / ".claude-plugin" / "plugin.json"
     if not pj_path.exists():
         continue  # already failed drift above
     try:
@@ -152,21 +199,16 @@ for d in divisions:
         continue
     if pj.get("name") != expected_plugin[d]:
         fail(f"plugin '{d}' name should be '{expected_plugin[d]}', got '{pj.get('name')}'")
-    agents = pj.get("agents")
-    if not isinstance(agents, list) or not agents:
-        fail(f"plugin '{d}' agents must be a non-empty array")
-        continue
-    for a in agents:
-        if not (isinstance(a, str) and a.startswith("./") and ".." not in a):
-            fail(f"plugin '{d}' agent path must be ./-prefixed with no '..': {a}")
-        elif not (REPO_ROOT / d / a.lstrip("./")).is_file():
-            fail(f"plugin '{d}' agent path does not exist: {a}")
+    for field in FORBIDDEN_COMPONENT_FIELDS:
+        if field in pj:
+            fail(f"plugin '{d}' has a '{field}' component field — the runtime ignores "
+                 f"explicit component paths; use the default commands/ directory only")
 
-# --- result ----------------------------------------------------------------
+# --- result ------------------------------------------------------------------
 if errors:
     print(f"\nFAILED: {len(errors)} plugin marketplace consistency error(s). "
           f"Run python3 scripts/build-marketplace.py to regenerate.")
     sys.exit(1)
-print(f"PASSED: {len(divisions)} division plugins consistent across divisions.json, "
-      f".claude-plugin/, and scripts/build-marketplace.py.")
+print(f"PASSED: {len(divisions)} division skill plugins consistent across divisions.json, "
+      f"plugins/, and scripts/build-marketplace.py.")
 PYEOF

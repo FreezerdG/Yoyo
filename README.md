@@ -107,9 +107,9 @@ See the [Multi-Tool Integrations](#-multi-tool-integrations) section below for f
 
 ### Option 5: Install as Agent Plugins from the Marketplace
 
-The Agency ships a Claude-format **plugin marketplace** — one installable agent
-plugin per division, consumable by Claude Code, VS Code (Agent Plugins,
-Preview), and GitHub Copilot CLI. No clone, no scripts.
+The Agency ships a Claude-format **plugin marketplace** — one installable
+skills plugin per division, consumable by Claude Code, Claude Desktop, VS Code
+(Agent Plugins, Preview), and GitHub Copilot CLI. No clone, no scripts.
 
 **VS Code** — add the marketplace to `settings.json`:
 
@@ -123,7 +123,8 @@ Preview), and GitHub Copilot CLI. No clone, no scripts.
 Then search `@agentPlugins` in the Extensions view and install the divisions
 you need (e.g. **Agency — Engineering**).
 
-**Claude Code** — in any session:
+**Claude Code / Claude Desktop** — in any session (or Desktop **Settings →
+Plugins → Add marketplace**):
 
 ```
 /plugin marketplace add msitarzewski/agency-agents
@@ -131,8 +132,10 @@ you need (e.g. **Agency — Engineering**).
 /reload-plugins
 ```
 
-Installed agents appear scoped by plugin, e.g. `agency-engineering:frontend-developer`,
-and update automatically (every commit is a new plugin version). See
+Then invoke a specialist as a skill — e.g. `/agency-engineering:engineering-frontend-developer`
+or just *"use the frontend developer specialist"*. Skills work in web chat, the
+Desktop Chat tab, and Cowork, and update automatically (every commit is a new
+plugin version). See
 [integrations/plugin-marketplace/README.md](integrations/plugin-marketplace/README.md).
 
 ---
