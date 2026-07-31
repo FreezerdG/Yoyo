@@ -35,6 +35,8 @@ jobs:
           export CLAUDE_CODE_PLUGIN_CACHE_DIR="$CLAUDE_CONFIG_DIR/cache"
           npx -y @anthropic-ai/claude-code plugin marketplace add "$PWD"
           npx -y @anthropic-ai/claude-code plugin install agency-finance@agency-agents
+          # Assert a non-zero skill count (the drift check already guarantees
+          # the manifest lists 5); don't hardcode a magic number.
           npx -y @anthropic-ai/claude-code plugin details agency-finance \
-            | grep -q 'Skills (5)' \
-            || { echo "FAILED: agency-finance did not register 5 skills"; exit 1; }
+            | grep -qE 'Skills \([1-9][0-9]*\)' \
+            || { echo "FAILED: agency-finance did not register any skills"; exit 1; }

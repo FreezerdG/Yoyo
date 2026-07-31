@@ -105,12 +105,12 @@ with tempfile.TemporaryDirectory() as tmp:
     out = pathlib.Path(tmp)
     builder.build(REPO_ROOT, out)
 
-    # Marketplace manifest.
+    # Marketplace manifest (byte-identical, like the rest of the generated tree).
     generated = out / ".claude-plugin" / "marketplace.json"
     committed = REPO_ROOT / ".claude-plugin" / "marketplace.json"
     if not committed.exists():
         fail(f"committed {rel(committed)} is missing — run python3 scripts/build-marketplace.py")
-    elif generated.read_text(encoding="utf-8") != committed.read_text(encoding="utf-8"):
+    elif generated.read_bytes() != committed.read_bytes():
         fail(f"committed {rel(committed)} drifted — run python3 scripts/build-marketplace.py")
 
     # plugins/<division>/** — byte-for-byte (skill copies must equal source).
@@ -134,6 +134,16 @@ with tempfile.TemporaryDirectory() as tmp:
                     fail(f"committed {rel(com_file)} has no generated counterpart — run python3 scripts/build-marketplace.py")
 
 # --- Source sync: commands/ basenames == division frontmatter basenames -------
+# Also: no orphaned plugin dirs (a division removed from divisions.json must not
+# leave its generated plugin behind).
+plugins_root = REPO_ROOT / "plugins"
+committed_plugin_dirs = {d.name for d in plugins_root.iterdir() if d.is_dir()} if plugins_root.is_dir() else set()
+if committed_plugin_dirs != set(divisions):
+    orphaned = sorted(committed_plugin_dirs - set(divisions))
+    missing = sorted(set(divisions) - committed_plugin_dirs)
+    fail(f"plugins/ has directories that don't match divisions.json "
+         f"(orphaned: {orphaned}, missing: {missing}) — run python3 scripts/build-marketplace.py")
+
 for division in divisions:
     source_names = {p.name for p in builder.division_agent_files(REPO_ROOT, division)}
     copy_dir = REPO_ROOT / "plugins" / division / "commands"
@@ -165,18 +175,22 @@ if mp is not None:
         fail(f"marketplace name must be kebab-case: {name!r}")
     elif name in RESERVED_NAMES:
         fail(f"marketplace name '{name}' is reserved by Claude Code")
-    if not mp.get("owner", {}).get("name"):
+    owner = mp.get("owner")
+    if not (isinstance(owner, dict) and isinstance(owner.get("name"), str) and owner["name"]):
         fail("marketplace owner.name is required")
     plugins = mp.get("plugins")
     if not isinstance(plugins, list):
         fail("marketplace plugins must be an array")
     else:
-        names = [p.get("name") for p in plugins]
+        names = [p.get("name") for p in plugins if isinstance(p, dict)]
         want = [expected_plugin[d] for d in divisions]
         if names != want:
             fail(f"marketplace plugin list does not match divisions.json exactly "
                  f"(expected {want}, got {names})")
         for p in plugins:
+            if not isinstance(p, dict):
+                fail(f"marketplace plugin entry is not an object: {p!r}")
+                continue
             src = p.get("source", "")
             if not (isinstance(src, str) and src.startswith("./") and ".." not in src):
                 fail(f"plugin '{p.get('name')}' source must be ./-prefixed with no '..': {src}")

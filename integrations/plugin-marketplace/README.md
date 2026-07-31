@@ -16,6 +16,11 @@ across web chat, the Claude Desktop Chat tab, and Cowork — the widest reach of
 any plugin component. Add the marketplace once, then install the divisions you
 need.
 
+> **Install scope:** marketplace/plugin installs are per-surface — adding the
+> marketplace locally in one app (e.g. Claude Desktop's Settings) is a local
+> install and does not automatically reach a separate web session or another
+> device. Install it in each surface where you want the skills.
+
 ## Install
 
 ### Claude Code / Claude Desktop

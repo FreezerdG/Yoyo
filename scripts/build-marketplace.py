@@ -117,13 +117,11 @@ def marketplace_json(repo_root: Path, counts: dict[str, int]) -> dict[str, objec
 
 def write_json(path: Path, obj: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # newline="\n" keeps the output LF on every platform: on Windows, text-mode
-    # writes would otherwise translate \n to \r\n and break the byte-identity
-    # drift check (and the repo's LF convention for generated files).
-    path.write_text(
-        json.dumps(obj, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
+    # write_bytes keeps the output LF on every platform (on Windows, text-mode
+    # writes would translate \n to \r\n and break the byte-identity drift check)
+    # and works on Python 3.9+, which lacks write_text's newline parameter.
+    path.write_bytes(
+        (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     )
 
 
@@ -144,8 +142,16 @@ def build(repo_root: Path, out_dir: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
     remove_legacy_division_manifests(repo_root, out_dir)
     plugins_root = out_dir / "plugins"
+    divisions = division_dirs(repo_root)
 
-    for division in division_dirs(repo_root):
+    # Drop orphaned plugin dirs for divisions that no longer exist, so removing
+    # a division from divisions.json cannot leave a stale committed plugin.
+    if plugins_root.is_dir():
+        for entry in plugins_root.iterdir():
+            if entry.is_dir() and entry.name not in divisions:
+                shutil.rmtree(entry)
+
+    for division in divisions:
         agents = division_agent_files(repo_root, division)
         if not agents:
             raise SystemExit(
